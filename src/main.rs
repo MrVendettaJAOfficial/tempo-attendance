@@ -271,6 +271,7 @@ async fn main() {
                     "DELETE FROM settings WHERE key IN ('admin_password_hash', 'admin_totp_secret', 'admin_created_at')",
                     [],
                 );
+                let _ = conn.execute("DELETE FROM admin_users", []);
                 let _ = conn.execute("DELETE FROM sessions", []);
                 println!("Admin login was reset. Start Tempo again to create a new admin password and 2FA secret.");
             }
