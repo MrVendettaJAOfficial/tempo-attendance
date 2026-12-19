@@ -55,6 +55,14 @@ export default function RosterPage() {
   });
   const [formError, setFormError] = useState('');
   const [saving, setSaving] = useState(false);
+  const [bulkForm, setBulkForm] = useState({
+    employeeIds: [],
+    shiftIds: [],
+    daysOfWeek: [],
+    effectiveFrom: '',
+    effectiveTo: '',
+    effectiveDate: '',
+  });
 
   const loadShifts = useCallback(async () => {
     try {
@@ -135,7 +143,81 @@ export default function RosterPage() {
     setModal({ employee, date: dateStr, existing });
   };
 
+  const openBulk = (dateStr) => {
+    setBulkForm({
+      employeeIds: [],
+      shiftIds: [],
+      daysOfWeek: [],
+      effectiveFrom: dateStr,
+      effectiveTo: '',
+      effectiveDate: '',
+    });
+    setFormError('');
+    setModal({ bulk: true, date: dateStr });
+  };
+
   const closeModal = () => setModal(null);
+
+  const toggleBulk = (key, value) => {
+    setBulkForm((current) => {
+      const list = current[key];
+      return {
+        ...current,
+        [key]: list.includes(value) ? list.filter((item) => item !== value) : [...list, value],
+      };
+    });
+  };
+
+  const handleBulkSubmit = async (e) => {
+    e.preventDefault();
+    setFormError('');
+    if (bulkForm.employeeIds.length === 0) {
+      setFormError('Select at least one employee.');
+      return;
+    }
+    if (bulkForm.shiftIds.length === 0) {
+      setFormError('Select at least one shift.');
+      return;
+    }
+    if (bulkForm.daysOfWeek.length === 0 && !bulkForm.effectiveDate) {
+      setFormError('Choose at least one weekday or a specific date.');
+      return;
+    }
+    if (!bulkForm.effectiveFrom) {
+      setFormError('Enter a start date.');
+      return;
+    }
+    if (bulkForm.effectiveTo && bulkForm.effectiveTo < bulkForm.effectiveFrom) {
+      setFormError('End date cannot be earlier than the start date.');
+      return;
+    }
+    if (
+      bulkForm.effectiveDate &&
+      (bulkForm.effectiveDate < bulkForm.effectiveFrom ||
+        (bulkForm.effectiveTo && bulkForm.effectiveDate > bulkForm.effectiveTo))
+    ) {
+      setFormError('Specific date must be within the start and end date.');
+      return;
+    }
+    setSaving(true);
+    try {
+      const result = await api.bulkAssignShifts({
+        employeeIds: bulkForm.employeeIds,
+        shiftIds: bulkForm.shiftIds,
+        daysOfWeek: bulkForm.daysOfWeek,
+        effectiveFrom: bulkForm.effectiveFrom,
+        effectiveTo: bulkForm.effectiveTo || null,
+        effectiveDate: bulkForm.effectiveDate || null,
+      });
+      toast.success(result.message);
+      closeModal();
+      loadRoster();
+    } catch (err) {
+      setFormError(err.message);
+    } finally {
+      setSaving(false);
+    }
+  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -182,6 +264,7 @@ export default function RosterPage() {
     try {
       await api.deleteEmployeeShift(entry.employeeShift.employeeId, entry.employeeShift.id);
       toast.success('Assignment removed.');
+      if (modal && !modal.bulk && modal.existing?.employeeShift.id === entry.employeeShift.id) closeModal();
       loadRoster();
     } catch (err) {
       toast.error(err.message);
@@ -229,7 +312,7 @@ export default function RosterPage() {
           <button type="button" className="btn btn-secondary" onClick={loadRoster}>
             <Calendar size={16} /> Refresh
           </button>
-          <button type="button" className="btn btn-primary" onClick={() => openAssign(null, todayStr())}>
+          <button type="button" className="btn btn-primary" onClick={() => openBulk(todayStr())}>
             <Plus size={16} /> Assign shift
           </button>
         </div>
@@ -306,7 +389,121 @@ export default function RosterPage() {
         </div>
       )}
 
-      {modal && (
+      {modal && modal.bulk && (
+        <Modal
+          title="Assign shifts"
+          subtitle="Select one or more employees, shifts, and weekdays or a specific date."
+          onClose={closeModal}
+          footer={
+            <>
+              <button type="button" className="btn btn-secondary" onClick={closeModal} disabled={saving}>Cancel</button>
+              <button type="submit" form="roster-bulk-form" className="btn btn-primary" disabled={saving}>
+                {saving ? <Spinner size={16} /> : <Save size={16} />}
+                {saving ? 'Saving…' : 'Assign'}
+              </button>
+            </>
+          }
+        >
+          {formError && <Notice tone="error">{formError}</Notice>}
+          <form id="roster-bulk-form" onSubmit={handleBulkSubmit} className="form-grid">
+            <div className="field field-full">
+              <span>Employees <em>{bulkForm.employeeIds.length} selected</em></span>
+              <div className="bulk-checklist">
+                {employees.map((e) => (
+                  <label key={e.id} className="bulk-check">
+                    <input
+                      type="checkbox"
+                      checked={bulkForm.employeeIds.includes(e.id)}
+                      onChange={() => toggleBulk('employeeIds', e.id)}
+                    />
+                    <span>{e.name}</span>
+                  </label>
+                ))}
+              </div>
+              <div className="bulk-checklist-actions">
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => setBulkForm((current) => ({ ...current, employeeIds: employees.map((e) => e.id) }))}
+                >
+                  Select all
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => setBulkForm((current) => ({ ...current, employeeIds: [] }))}
+                >
+                  Clear
+                </button>
+              </div>
+            </div>
+            <div className="field field-full">
+              <span>Shifts <em>{bulkForm.shiftIds.length} selected</em></span>
+              <div className="bulk-checklist">
+                {shifts.map((s) => (
+                  <label key={s.id} className="bulk-check">
+                    <input
+                      type="checkbox"
+                      checked={bulkForm.shiftIds.includes(s.id)}
+                      onChange={() => toggleBulk('shiftIds', s.id)}
+                    />
+                    <span>{s.name} ({s.startTime}–{s.endTime})</span>
+                  </label>
+                ))}
+              </div>
+            </div>
+            <div className="field field-full">
+              <span>Repeat weekly on <em>optional</em></span>
+              <div className="bulk-days">
+                {WEEKDAYS.map((d) => {
+                  const active = bulkForm.daysOfWeek.includes(d);
+                  return (
+                    <button
+                      key={d}
+                      type="button"
+                      className={`btn btn-sm ${active ? 'btn-primary' : 'btn-secondary'}`}
+                      onClick={() => toggleBulk('daysOfWeek', d)}
+                      aria-pressed={active}
+                    >
+                      {DAY_SHORT[d]}
+                    </button>
+                  );
+                })}
+              </div>
+              <small>Choose weekdays, a specific date below, or both.</small>
+            </div>
+            <label className="field">
+              <span>Start date</span>
+              <input
+                type="date"
+                value={bulkForm.effectiveFrom}
+                onChange={(e) => setBulkForm({ ...bulkForm, effectiveFrom: e.target.value })}
+                required
+              />
+            </label>
+            <label className="field">
+              <span>End date <em>optional</em></span>
+              <input
+                type="date"
+                value={bulkForm.effectiveTo}
+                onChange={(e) => setBulkForm({ ...bulkForm, effectiveTo: e.target.value })}
+              />
+              <small>Leave empty for indefinite.</small>
+            </label>
+            <label className="field">
+              <span>Specific date <em>optional</em></span>
+              <input
+                type="date"
+                value={bulkForm.effectiveDate}
+                onChange={(e) => setBulkForm({ ...bulkForm, effectiveDate: e.target.value })}
+              />
+              <small>Overrides the weekly pattern for this exact date.</small>
+            </label>
+          </form>
+        </Modal>
+      )}
+
+      {modal && !modal.bulk && (
         <Modal
           title={modal.existing ? 'Edit assignment' : 'Assign shift'}
           subtitle={modal.employee ? `${modal.employee.name} · ${formatDateShort(modal.date)}` : 'Choose an employee, shift and dates.'}

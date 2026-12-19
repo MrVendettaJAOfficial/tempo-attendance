@@ -13,18 +13,18 @@ use crate::device;
 use crate::error::{AppError, AppResult};
 use crate::export;
 use crate::models::{
-    hhmm_to_minutes, AdminPasswordChangeInput, AdminRole, AdminUser, AdminUserInput,
-    DeviceCredentials, EmployeePayload, EmployeeShift, EmployeeShiftInput,
-    Holiday, HolidayInput, LeaveApprovalInput, LeaveRequest, LeaveRequestInput, LeaveType, LeaveTypeInput,
-    LoginInput, ManualPunchInput, PunchEditInput, ServerAccess, Settings, SettingsUpdate,
-    Shift, ShiftInput, SyncResult,
+    hhmm_to_minutes, validate_username, AdminPasswordChangeInput, AdminRole, AdminUser,
+    AdminUserInput, AdminUserUpdateInput, DeviceCredentials, EmployeePayload, EmployeeShift,
+    EmployeeShiftInput, Holiday, HolidayInput, LeaveApprovalInput, LeaveRequest,
+    LeaveRequestInput, LeaveType, LeaveTypeInput, LoginInput, ManualPunchInput, PunchEditInput,
+    ServerAccess, Settings, SettingsUpdate, Shift, ShiftInput, SyncResult,
 };
 use axum::{
     extract::{Path, Query, Request, State},
     http::{header, HeaderMap, HeaderValue, Method, StatusCode, Uri},
     middleware::Next,
     response::{IntoResponse, Response},
-    Json,
+    Extension, Json,
 };
 use chrono::{Datelike, Duration, Local, NaiveDate, NaiveDateTime};
 use rusqlite::{params, Connection, OptionalExtension};
@@ -619,6 +619,105 @@ pub async fn get_roster(
         }
     }).collect();
     Ok(Json(result))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BulkRosterInput {
+    pub employee_ids: Vec<i64>,
+    pub shift_ids: Vec<i64>,
+    #[serde(default)]
+    pub days_of_week: Vec<i64>,
+    pub effective_date: Option<String>,
+    pub effective_from: String,
+    pub effective_to: Option<String>,
+}
+
+pub async fn bulk_assign_shifts(
+    State(state): State<AppState>,
+    Json(input): Json<BulkRosterInput>,
+) -> AppResult<Json<Value>> {
+    if input.employee_ids.is_empty() {
+        return Err(AppError::bad_request("Select at least one employee."));
+    }
+    if input.shift_ids.is_empty() {
+        return Err(AppError::bad_request("Select at least one shift."));
+    }
+    let mut days = input.days_of_week;
+    days.sort_unstable();
+    days.dedup();
+    if days.iter().any(|d| !(0..=6).contains(d)) {
+        return Err(AppError::bad_request("Weekdays must be between Sunday (0) and Saturday (6)."));
+    }
+    let effective_date = input
+        .effective_date
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    if days.is_empty() && effective_date.is_none() {
+        return Err(AppError::bad_request("Choose at least one weekday or a specific date."));
+    }
+    let effective_from = input.effective_from.trim().to_string();
+    let from_date = NaiveDate::parse_from_str(&effective_from, "%Y-%m-%d")
+        .map_err(|_| AppError::bad_request("Start date must be a valid date."))?;
+    let effective_to = input
+        .effective_to
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    if let Some(to) = &effective_to {
+        let to_date = NaiveDate::parse_from_str(to, "%Y-%m-%d")
+            .map_err(|_| AppError::bad_request("End date must be a valid date."))?;
+        if to_date < from_date {
+            return Err(AppError::bad_request("End date cannot be earlier than the start date."));
+        }
+    }
+    if let Some(date) = &effective_date {
+        let date_value = NaiveDate::parse_from_str(date, "%Y-%m-%d")
+            .map_err(|_| AppError::bad_request("Specific date must be a valid date."))?;
+        let after_end = effective_to
+            .as_deref()
+            .and_then(|to| NaiveDate::parse_from_str(to, "%Y-%m-%d").ok())
+            .is_some_and(|to| date_value > to);
+        if date_value < from_date || after_end {
+            return Err(AppError::bad_request("Specific date must be within the start and end date."));
+        }
+    }
+    let employee_ids = input.employee_ids;
+    let shift_ids = input.shift_ids;
+    let now = format_datetime(local_now());
+    let created = with_db(&state, move |conn| {
+        let created = db::create_employee_shifts_bulk(
+            conn,
+            &employee_ids,
+            &shift_ids,
+            &days,
+            effective_date.as_deref(),
+            &effective_from,
+            effective_to.as_deref(),
+            &now,
+        )?;
+        if created > 0 {
+            db::log_action(
+                conn,
+                "admin",
+                "bulk_assign_shifts",
+                "employee_shift",
+                "",
+                &format!("Assigned {} shift slot(s)", created),
+            );
+        }
+        Ok(created)
+    })
+    .await?;
+    let message = if created == 0 {
+        "Those assignments already exist.".to_string()
+    } else {
+        format!("Assigned {} shift {}.", created, if created == 1 { "slot" } else { "slots" })
+    };
+    Ok(Json(json!({"ok": true, "created": created, "message": message})))
 }
 
 // Helper: get shift for employee on date (for attendance calculation)
@@ -2072,11 +2171,32 @@ async fn report_payload(state: &AppState, query: &ReportQuery) -> AppResult<Valu
 }
 
 // ---------------------------------------------------------------------------
-// Admin login with password and 2FA code
+// Username/password login and session permissions
 // ---------------------------------------------------------------------------
 
 const SESSION_COOKIE: &str = "tempo_session";
 const SESSION_HOURS: i64 = 12;
+
+#[derive(Clone, Debug)]
+pub struct AuthUser {
+    pub id: i64,
+    pub username: String,
+    pub role: String,
+}
+
+impl AuthUser {
+    fn is_master(&self) -> bool {
+        self.role == "super_admin"
+    }
+
+    fn can_read(&self) -> bool {
+        matches!(self.role.as_str(), "super_admin" | "read_only" | "read_write")
+    }
+
+    fn can_write(&self) -> bool {
+        matches!(self.role.as_str(), "super_admin" | "write_only" | "read_write")
+    }
+}
 
 fn cookie_value(headers: &HeaderMap, name: &str) -> Option<String> {
     for value in headers.get_all(header::COOKIE) {
@@ -2109,35 +2229,65 @@ fn attach_cookie(mut response: Response, cookie: &str) -> Response {
     response
 }
 
-fn session_valid(conn: &Connection, token: &str) -> rusqlite::Result<bool> {
+fn session_user(conn: &Connection, token: &str) -> rusqlite::Result<Option<AuthUser>> {
     let now = format_datetime(local_now());
-    let _ = conn.execute("DELETE FROM sessions WHERE expires_at <= ?1", params![now]);
-    let found: Option<i64> = conn
-        .query_row(
-            "SELECT 1 FROM sessions WHERE token = ?1 AND expires_at > ?2",
-            params![token, now],
-            |row| row.get(0),
-        )
-        .optional()?;
-    Ok(found.is_some())
+    let _ = conn.execute("DELETE FROM sessions WHERE expires_at <= ?1", params![&now]);
+    conn.query_row(
+        "SELECT u.id, u.username, u.role
+         FROM sessions s
+         JOIN admin_users u ON u.id = s.admin_user_id
+         WHERE s.token = ?1 AND s.expires_at > ?2 AND u.active = 1",
+        params![token, &now],
+        |row| {
+            Ok(AuthUser {
+                id: row.get(0)?,
+                username: row.get(1)?,
+                role: row.get(2)?,
+            })
+        },
+    )
+    .optional()
 }
 
-/// Middleware that protects all data routes with the admin session cookie.
+/// Middleware that protects data routes and enforces read/write permissions.
 pub async fn require_auth(
     State(state): State<AppState>,
-    request: Request,
+    mut request: Request,
     next: Next,
 ) -> Result<Response, AppError> {
     let token = cookie_value(request.headers(), SESSION_COOKIE).ok_or_else(|| {
         AppError::new(StatusCode::UNAUTHORIZED, "Admin login required.")
     })?;
-    let valid = with_db(&state, move |conn| Ok(session_valid(conn, &token)?)).await?;
-    if !valid {
-        return Err(AppError::new(
-            StatusCode::UNAUTHORIZED,
-            "Your admin session ended. Log in again.",
-        ));
+    let user = with_db(&state, move |conn| Ok(session_user(conn, &token)?)).await?
+        .ok_or_else(|| {
+            AppError::new(StatusCode::UNAUTHORIZED, "Your session ended. Log in again.")
+        })?;
+    let raw_path = request.uri().path().to_string();
+    let path = raw_path.strip_prefix("/api").unwrap_or(&raw_path);
+    let method = request.method().clone();
+    if path.starts_with("/admin-users") {
+        if !user.is_master() {
+            return Err(AppError::new(
+                StatusCode::FORBIDDEN,
+                "Only the master admin can manage admin users.",
+            ));
+        }
+    } else if path != "/auth/change-password" {
+        let needs_write = !matches!(method, Method::GET | Method::HEAD | Method::OPTIONS);
+        if needs_write && !user.can_write() {
+            return Err(AppError::new(
+                StatusCode::FORBIDDEN,
+                "This account does not have write permission.",
+            ));
+        }
+        if !needs_write && !user.can_read() {
+            return Err(AppError::new(
+                StatusCode::FORBIDDEN,
+                "This account does not have read permission.",
+            ));
+        }
     }
+    request.extensions_mut().insert(user);
     Ok(next.run(request).await)
 }
 
@@ -2146,28 +2296,38 @@ pub async fn auth_status(
     headers: HeaderMap,
 ) -> AppResult<Json<Value>> {
     let token = cookie_value(&headers, SESSION_COOKIE);
-    let (configured, authenticated) = with_db(&state, move |conn| {
-        // Check admin_users table first, then legacy settings
-        let configured = db::has_admin_users(conn).unwrap_or(false)
-            || (!db::get_setting(conn, "admin_password_hash").trim().is_empty()
-                && !db::get_setting(conn, "admin_totp_secret").trim().is_empty());
-        let authenticated = match token {
-            Some(token) => session_valid(conn, &token)?,
-            None => false,
+    let (configured, user) = with_db(&state, move |conn| {
+        let configured = db::has_admin_users(conn).unwrap_or(false);
+        let user = match token {
+            Some(token) => session_user(conn, &token)?,
+            None => None,
         };
-        Ok((configured, authenticated))
+        Ok((configured, user))
     })
     .await?;
+    let authenticated = user.is_some();
+    let user_json = user.map(|u| {
+        json!({
+            "id": u.id,
+            "username": u.username,
+            "role": u.role,
+            "canRead": u.can_read(),
+            "canWrite": u.can_write(),
+            "isMaster": u.is_master(),
+        })
+    });
     Ok(Json(json!({
         "setupRequired": !configured,
         "authenticated": configured && authenticated,
+        "user": if authenticated { user_json } else { None },
     })))
 }
 
 pub async fn auth_setup(
     State(state): State<AppState>,
     Json(input): Json<LoginInput>,
-) -> AppResult<Json<Value>> {
+) -> AppResult<Response> {
+    let username = validate_username(&input.username).map_err(AppError::bad_request)?;
     let password = input.password;
     if password.chars().count() < 8 {
         return Err(AppError::bad_request(
@@ -2177,88 +2337,87 @@ pub async fn auth_setup(
     if password.chars().count() > 200 {
         return Err(AppError::bad_request("The admin password is too long."));
     }
-    let secret = auth::generate_secret();
     let hash = auth::hash_password(&password);
-    let uri = auth::otpauth_uri("admin", &secret);
-    let secret_for_db = secret.clone();
-    let uri_for_db = uri.clone();
+    let token = auth::random_token();
+    let token_for_db = token.clone();
+    let now = local_now();
+    let now_str = format_datetime(now);
+    let expires = format_datetime(now + Duration::hours(SESSION_HOURS));
     with_db(&state, move |conn| {
-        // Check if any admin user exists
-        let has_admins = db::has_admin_users(conn).unwrap_or(false);
-        if has_admins {
-            return Err(AppError::conflict("Admin login is already set up. Log in with your password and 2FA code."));
+        if db::has_admin_users(conn).unwrap_or(false) {
+            return Err(AppError::conflict(
+                "Admin login is already set up. Log in with your username and password.",
+            ));
         }
-        let now = format_datetime(local_now());
-        db::create_admin_user(conn, "admin", &hash, Some(&secret_for_db), "super_admin", &now)?;
-        db::log_action(conn, "admin", "setup_admin", "auth", "admin", &format!("admin login and 2FA set up; otpauth {uri_for_db}"));
+        let id = db::create_admin_user(conn, &username, &hash, "super_admin", &now_str)?;
+        conn.execute(
+            "INSERT INTO sessions(token, admin_user_id, created_at, expires_at) VALUES (?1, ?2, ?3, ?4)",
+            params![token_for_db, id, &now_str, &expires],
+        )?;
+        db::log_action(
+            conn,
+            &username,
+            "setup_admin",
+            "auth",
+            &username,
+            "Created master admin account",
+        );
         Ok(())
     })
     .await?;
-    Ok(Json(json!({
+    let response = Json(json!({
         "ok": true,
-        "secret": secret,
-        "otpauthUri": uri,
-        "message": "Admin account created. Scan the secret with an authenticator app, then log in with the 6-digit code.",
-    })))
+        "message": "Master admin account created.",
+    }))
+    .into_response();
+    Ok(attach_cookie(
+        response,
+        &session_cookie(&token, SESSION_HOURS * 3600),
+    ))
 }
 
 pub async fn auth_login(
     State(state): State<AppState>,
     Json(input): Json<LoginInput>,
 ) -> AppResult<Response> {
+    let username = input.username.trim().to_string();
     let password = input.password;
-    let code = input.code.trim().to_string();
-    if password.is_empty() || code.is_empty() {
-        return Err(AppError::bad_request("Enter the admin password and the 6-digit 2FA code."));
+    if username.is_empty() || password.is_empty() {
+        return Err(AppError::bad_request("Enter your username and password."));
     }
     let token = auth::random_token();
     let token_for_db = token.clone();
     let now = local_now();
+    let now_str = format_datetime(now);
     let expires = format_datetime(now + Duration::hours(SESSION_HOURS));
     with_db(&state, move |conn| {
-        // Try admin_users table first
-        let admin_opt = db::get_admin_user_by_username(conn, "admin").ok().flatten();
-        let (hash, secret) = if let Some(admin) = admin_opt {
-            if !admin.active {
-                return Err(AppError::bad_request("This admin account is disabled."));
-            }
-            (admin.password_hash, admin.totp_secret.unwrap_or_default())
-        } else {
-            // Fall back to legacy settings
-            let hash = db::get_setting(conn, "admin_password_hash");
-            let secret = db::get_setting(conn, "admin_totp_secret");
-            if hash.trim().is_empty() || secret.trim().is_empty() {
-                return Err(AppError::bad_request("Admin setup is not finished. Create the admin password first."));
-            }
-            (hash, secret)
-        };
-        let password_ok = auth::verify_password(&password, &hash);
-        let code_ok = auth::verify_totp(&secret, &code);
-        if !password_ok || !code_ok {
-            db::log_action(
-                conn,
-                "admin",
-                "login_failed",
-                "auth",
-                "admin",
-                &format!("wrong {} or code", if password_ok { "2FA code" } else { "password" }),
-            );
+        let admin = db::get_admin_user_by_username(conn, &username)
+            .ok()
+            .flatten()
+            .ok_or_else(|| {
+                let _ = db::log_action(conn, &username, "login_failed", "auth", &username, "unknown username");
+                AppError::new(StatusCode::UNAUTHORIZED, "Wrong username or password.")
+            })?;
+        if !auth::verify_password(&password, &admin.password_hash) {
+            let _ = db::log_action(conn, &username, "login_failed", "auth", &username, "wrong password");
             return Err(AppError::new(
                 StatusCode::UNAUTHORIZED,
-                "Wrong password or 2FA code. Check the code in your authenticator app and try again.",
+                "Wrong username or password.",
             ));
         }
-        let now_str = format_datetime(now);
-        conn.execute("DELETE FROM sessions WHERE expires_at <= ?1", params![now_str])?;
-        conn.execute(
-            "INSERT INTO sessions(token, created_at, expires_at) VALUES (?1, ?2, ?3)",
-            params![token_for_db, now_str, expires],
-        )?;
-        // Update last login
-        if let Some(admin) = db::get_admin_user_by_username(conn, "admin").ok().flatten() {
-            let _ = db::update_admin_user_last_login(conn, admin.id, &now_str);
+        if !admin.active {
+            return Err(AppError::new(
+                StatusCode::FORBIDDEN,
+                "This account is disabled. Contact the master admin.",
+            ));
         }
-        db::log_action(conn, "admin", "login", "auth", "admin", "admin logged in with password and 2FA");
+        conn.execute("DELETE FROM sessions WHERE expires_at <= ?1", params![&now_str])?;
+        conn.execute(
+            "INSERT INTO sessions(token, admin_user_id, created_at, expires_at) VALUES (?1, ?2, ?3, ?4)",
+            params![token_for_db, admin.id, &now_str, &expires],
+        )?;
+        db::update_admin_user_last_login(conn, admin.id, &now_str)?;
+        db::log_action(conn, &username, "login", "auth", &username, "logged in");
         Ok(())
     })
     .await?;
@@ -2285,47 +2444,45 @@ pub async fn auth_logout(State(state): State<AppState>, headers: HeaderMap) -> A
 #[serde(rename_all = "camelCase")]
 pub struct ChangePasswordInput {
     pub current_password: String,
-    pub code: String,
     pub new_password: String,
 }
 
 pub async fn auth_change_password(
     State(state): State<AppState>,
+    Extension(user): Extension<AuthUser>,
     Json(input): Json<ChangePasswordInput>,
 ) -> AppResult<Json<Value>> {
     if input.new_password.chars().count() < 8 {
         return Err(AppError::bad_request(
-            "Use a new admin password with at least 8 characters.",
+            "Use a new password with at least 8 characters.",
         ));
     }
+    if input.new_password.chars().count() > 200 {
+        return Err(AppError::bad_request("The new password is too long."));
+    }
     let new_hash = auth::hash_password(&input.new_password);
+    let user_id = user.id;
+    let username = user.username.clone();
     with_db(&state, move |conn| {
-        // Try admin_users table first
-        let admin_opt = db::get_admin_user_by_username(conn, "admin").ok().flatten();
-        let (hash, secret) = if let Some(admin) = admin_opt {
-            (admin.password_hash, admin.totp_secret.unwrap_or_default())
-        } else {
-            // Fall back to legacy settings
-            let hash = db::get_setting(conn, "admin_password_hash");
-            let secret = db::get_setting(conn, "admin_totp_secret");
-            (hash, secret)
-        };
-        if !auth::verify_password(&input.current_password, &hash)
-            || !auth::verify_totp(&secret, &input.code)
-        {
+        let admin = db::get_admin_user(conn, user_id)?
+            .ok_or_else(|| AppError::not_found("Admin user not found"))?;
+        if !auth::verify_password(&input.current_password, &admin.password_hash) {
             return Err(AppError::new(
                 StatusCode::UNAUTHORIZED,
-                "Wrong current password or 2FA code.",
+                "Wrong current password.",
             ));
         }
-        // Update password in admin_users table if it exists, otherwise update legacy settings
-        if let Some(admin) = db::get_admin_user_by_username(conn, "admin").ok().flatten() {
-            db::update_admin_user_password(conn, admin.id, &new_hash, None, &format_datetime(local_now()))?;
-        } else {
-            db::set_setting(conn, "admin_password_hash", &new_hash)?;
-        }
-        conn.execute("DELETE FROM sessions", [])?;
-        db::log_action(conn, "admin", "change_password", "auth", "admin", "admin password changed");
+        let now = format_datetime(local_now());
+        db::update_admin_user_password(conn, user_id, &new_hash, &now)?;
+        conn.execute("DELETE FROM sessions WHERE admin_user_id = ?1", params![user_id])?;
+        db::log_action(
+            conn,
+            &username,
+            "change_password",
+            "auth",
+            &username,
+            "Changed own password",
+        );
         Ok(())
     })
     .await?;
@@ -2371,12 +2528,16 @@ pub async fn create_admin_user(
     let role = clean.role.clone();
     let hash = auth::hash_password(&clean.password);
     let now = format_datetime(local_now());
-    let totp_secret = clean.totp_secret.filter(|s| !s.trim().is_empty());
-    let id = with_db(&state, move |conn| Ok(db::create_admin_user(conn, &clean.username, &hash, totp_secret.as_deref(), &clean.role, &now)?)).await?;
+    let id = with_db(&state, move |conn| {
+        if db::get_admin_user_by_username(conn, &clean.username)?.is_some() {
+            return Err(AppError::conflict("That username is already taken."));
+        }
+        Ok(db::create_admin_user(conn, &clean.username, &hash, &clean.role, &now)?)
+    }).await?;
     let user = with_db(&state, move |conn| Ok(db::get_admin_user(conn, id)?.map(admin_user_row_to_model))).await?
         .ok_or_else(|| AppError::internal("Admin user created but not found", ""))?;
     with_db(&state, move |conn| {
-        db::log_action(conn, "admin", "create_admin_user", "admin_user", &id.to_string(), &format!("Created admin user {} with role {}", username, role));
+        db::log_action(conn, "admin", "create_admin_user", "admin_user", &id.to_string(), &format!("Created sub-admin {} with permission {}", username, role));
         Ok(())
     }).await?;
     Ok(Json(user))
@@ -2385,37 +2546,38 @@ pub async fn create_admin_user(
 pub async fn update_admin_user(
     State(state): State<AppState>,
     Path(id): Path<i64>,
-    Json(input): Json<AdminUserInput>,
+    Json(input): Json<AdminUserUpdateInput>,
 ) -> AppResult<Json<AdminUser>> {
-    // For updates, we only allow changing username, role, and active status (not password here)
-    let clean = AdminUserInput {
-        username: input.username.clone(),
-        password: String::new(), // Not used for update
-        role: input.role.clone(),
-        totp_secret: None,
+    let username = validate_username(&input.username).map_err(AppError::bad_request)?;
+    let role = match input.role.as_str() {
+        "read_only" | "write_only" | "read_write" | "super_admin" => input.role.clone(),
+        _ => return Err(AppError::bad_request("Permission must be one of: read_only, write_only, read_write.")),
     };
-    // We need a simpler validation for updates
-    let username = clean.username.trim().to_string();
-    if username.is_empty() {
-        return Err(AppError::bad_request("Enter a username."));
-    }
-    if username.len() > 50 {
-        return Err(AppError::bad_request("Username must be 50 characters or fewer."));
-    }
-    let role = match clean.role.as_str() {
-        "super_admin" | "admin" | "manager" | "viewer" => clean.role.clone(),
-        _ => return Err(AppError::bad_request("Role must be one of: super_admin, admin, manager, viewer.")),
-    };
+    let now = format_datetime(local_now());
     let username_for_log = username.clone();
     let role_for_update = role.clone();
-    let now = format_datetime(local_now());
-    with_db(&state, move |conn| Ok(db::update_admin_user(conn, id, &username_for_log, &role_for_update, true, &now)?)).await?;
-    let user = with_db(&state, move |conn| Ok(db::get_admin_user(conn, id)?.map(admin_user_row_to_model))).await?
-        .ok_or_else(|| AppError::not_found("Admin user not found"))?;
+    let requested_active = input.active;
     with_db(&state, move |conn| {
-        db::log_action(conn, "admin", "update_admin_user", "admin_user", &id.to_string(), &format!("Updated admin user {}", username));
+        let target = db::get_admin_user(conn, id)?
+            .ok_or_else(|| AppError::not_found("Admin user not found"))?;
+        if target.role == "super_admin" && role_for_update != "super_admin" {
+            return Err(AppError::bad_request("The master admin permission cannot be changed."));
+        }
+        if target.role != "super_admin" && role_for_update == "super_admin" {
+            return Err(AppError::bad_request("Only the master admin can have master permission."));
+        }
+        if let Some(existing) = db::get_admin_user_by_username(conn, &username_for_log)? {
+            if existing.id != id {
+                return Err(AppError::conflict("That username is already taken."));
+            }
+        }
+        let active = requested_active.unwrap_or(target.active);
+        db::update_admin_user(conn, id, &username_for_log, &role_for_update, active, &now)?;
+        db::log_action(conn, "admin", "update_admin_user", "admin_user", &id.to_string(), &format!("Updated admin user {}", username_for_log));
         Ok(())
     }).await?;
+    let user = with_db(&state, move |conn| Ok(db::get_admin_user(conn, id)?.map(admin_user_row_to_model))).await?
+        .ok_or_else(|| AppError::not_found("Admin user not found"))?;
     Ok(Json(user))
 }
 
@@ -2425,24 +2587,16 @@ pub async fn deactivate_admin_user(
 ) -> AppResult<Json<Value>> {
     let now = format_datetime(local_now());
     with_db(&state, move |conn| {
-        // Prevent deactivating the last super_admin
-        let super_admin_count: i64 = conn.query_row(
-            "SELECT COUNT(*) FROM admin_users WHERE role = 'super_admin' AND active = 1",
-            [],
-            |row| row.get(0),
-        )?;
-        let target_role: String = conn.query_row(
-            "SELECT role FROM admin_users WHERE id = ?1",
-            params![id],
-            |row| row.get(0),
-        ).unwrap_or_default();
-        if target_role == "super_admin" && super_admin_count <= 1 {
-            return Err(AppError::bad_request("Cannot deactivate the last super admin."));
+        let target = db::get_admin_user(conn, id)?
+            .ok_or_else(|| AppError::not_found("Admin user not found"))?;
+        if target.role == "super_admin" {
+            return Err(AppError::bad_request("The master admin cannot be deactivated."));
         }
         conn.execute(
             "UPDATE admin_users SET active = 0, updated_at = ?1 WHERE id = ?2",
             params![now, id],
         )?;
+        conn.execute("DELETE FROM sessions WHERE admin_user_id = ?1", params![id])?;
         db::log_action(conn, "admin", "deactivate_admin_user", "admin_user", &id.to_string(), "Deactivated admin user");
         Ok(())
     }).await?;
@@ -2453,21 +2607,13 @@ pub async fn delete_admin_user(
     State(state): State<AppState>,
     Path(id): Path<i64>,
 ) -> AppResult<Json<Value>> {
-    // Prevent deleting the last super_admin
     with_db(&state, move |conn| {
-        let super_admin_count: i64 = conn.query_row(
-            "SELECT COUNT(*) FROM admin_users WHERE role = 'super_admin'",
-            [],
-            |row| row.get(0),
-        )?;
-        let target_role: String = conn.query_row(
-            "SELECT role FROM admin_users WHERE id = ?1",
-            params![id],
-            |row| row.get(0),
-        ).unwrap_or_default();
-        if target_role == "super_admin" && super_admin_count <= 1 {
-            return Err(AppError::bad_request("Cannot delete the last super admin."));
+        let target = db::get_admin_user(conn, id)?
+            .ok_or_else(|| AppError::not_found("Admin user not found"))?;
+        if target.role == "super_admin" {
+            return Err(AppError::bad_request("The master admin cannot be deleted."));
         }
+        conn.execute("DELETE FROM sessions WHERE admin_user_id = ?1", params![id])?;
         db::delete_admin_user(conn, id)?;
         db::log_action(conn, "admin", "delete_admin_user", "admin_user", &id.to_string(), "Deleted admin user");
         Ok(())
@@ -2484,31 +2630,25 @@ pub async fn change_admin_password(
     Path(id): Path<i64>,
     Json(input): Json<AdminPasswordChangeInput>,
 ) -> AppResult<Json<Value>> {
-    if input.new_password.len() < 8 {
+    if input.new_password.chars().count() < 8 {
         return Err(AppError::bad_request("New password must be at least 8 characters."));
+    }
+    if input.new_password.chars().count() > 200 {
+        return Err(AppError::bad_request("New password is too long."));
     }
     let new_hash = auth::hash_password(&input.new_password);
     let now = format_datetime(local_now());
     with_db(&state, move |conn| {
-        let admin = db::get_admin_user(conn, id)?
+        let target = db::get_admin_user(conn, id)?
             .ok_or_else(|| AppError::not_found("Admin user not found"))?;
-        let secret = admin.totp_secret.unwrap_or_default();
-        if !auth::verify_password(&input.current_password, &admin.password_hash)
-            || !auth::verify_totp(&secret, &input.totp_code)
-        {
-            return Err(AppError::new(
-                StatusCode::UNAUTHORIZED,
-                "Wrong current password or 2FA code.",
-            ));
-        }
-        db::update_admin_user_password(conn, id, &new_hash, None, &now)?;
-        conn.execute("DELETE FROM sessions", [])?;
-        db::log_action(conn, "admin", "change_admin_password", "admin_user", &id.to_string(), "Admin password changed");
+        db::update_admin_user_password(conn, id, &new_hash, &now)?;
+        conn.execute("DELETE FROM sessions WHERE admin_user_id = ?1", params![id])?;
+        db::log_action(conn, "admin", "change_admin_password", "admin_user", &id.to_string(), &format!("Reset password for {}", target.username));
         Ok(())
     }).await?;
     Ok(Json(json!({
         "ok": true,
-        "message": "Password changed. Log in again with the new password.",
+        "message": "Password updated.",
     })))
 }
 

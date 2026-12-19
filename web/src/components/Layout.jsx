@@ -44,7 +44,17 @@ function Brand({ compact = false }) {
   );
 }
 
-export default function Layout() {
+const ROLE_LABEL = {
+  super_admin: 'Master admin',
+  read_write: 'Read & write',
+  read_only: 'Read only',
+  write_only: 'Write only',
+};
+
+export default function Layout({ user }) {
+  const canRead = user?.canRead !== false;
+  const nav = NAV.filter((item) => item.to !== '/admin-users' || user?.isMaster);
+
   const logout = async () => {
     try {
       await api.authLogout();
@@ -61,7 +71,7 @@ export default function Layout() {
 
         <div className="nav-label">Workspace</div>
         <nav className="side-nav" aria-label="Main navigation">
-          {NAV.map(({ to, label, icon: Icon, end }) => (
+          {nav.map(({ to, label, icon: Icon, end }) => (
             <NavLink key={to} to={to} end={end} className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
               <Icon size={19} strokeWidth={2.1} />
               <span>{label}</span>
@@ -84,7 +94,7 @@ export default function Layout() {
           <p>All records stay in a local database on this PC. No cloud account is needed.</p>
           <div className="local-status">
             <span className="pulse-dot" />
-            Admin session active
+            {user ? `Signed in as ${user.username} · ${ROLE_LABEL[user.role] || user.role}` : 'Admin session active'}
           </div>
         </div>
       </aside>
@@ -98,11 +108,26 @@ export default function Layout() {
       </header>
 
       <main className="main">
-        <Outlet />
+        {canRead ? (
+          <Outlet />
+        ) : (
+          <div className="page">
+            <header className="page-head">
+              <div>
+                <div className="eyebrow">Permission</div>
+                <h1>Write-only account</h1>
+                <p className="page-sub">
+                  This account can make changes but does not have read permission to view pages. Ask the master admin
+                  to add read permission if you need to view data in the app.
+                </p>
+              </div>
+            </header>
+          </div>
+        )}
       </main>
 
       <nav className="bottom-nav" aria-label="Main navigation">
-        {NAV.map(({ to, label, icon: Icon, end }) => (
+        {nav.map(({ to, label, icon: Icon, end }) => (
           <NavLink key={to} to={to} end={end} className={({ isActive }) => `bottom-link ${isActive ? 'active' : ''}`}>
             <Icon size={20} strokeWidth={2.15} />
             <span>{label}</span>

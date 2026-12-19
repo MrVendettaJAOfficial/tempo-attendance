@@ -132,7 +132,7 @@ export default function ShiftsPage() {
         <div>
           <div className="eyebrow">Settings</div>
           <h1>Shifts</h1>
-          <p className="page-sub">Define work shifts. Shifts can cross midnight (e.g., 22:00–06:00). Assign them to employees on the Roster page.</p>
+          <p className="page-sub">Define work shifts. Shifts can cross midnight. Assign them to employees on the Roster page.</p>
         </div>
         <button type="button" className="btn btn-primary" onClick={openCreate}>
           <Plus size={16} /> Add shift
@@ -198,7 +198,7 @@ export default function ShiftsPage() {
                 type="text"
                 value={form.name}
                 onChange={(e) => setForm({ ...form, name: e.target.value })}
-                placeholder="e.g. Morning, Night, Swing"
+                placeholder="Shift name"
                 maxLength={50}
                 required
                 autoFocus
@@ -240,7 +240,7 @@ export default function ShiftsPage() {
             <label className="field field-full toggle-field">
               <div>
                 <span>Crosses midnight</span>
-                <small>Shift ends on the next calendar day (e.g., 22:00–06:00).</small>
+                <small>Shift ends on the next calendar day.</small>
               </div>
               <input
                 type="checkbox"

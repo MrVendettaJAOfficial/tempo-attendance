@@ -97,11 +97,11 @@ export async function downloadExport(kind, params = {}) {
 export const api = {
   health: () => request('/health'),
   authStatus: () => request('/auth/status'),
-  authSetup: (password) => request('/auth/setup', { method: 'POST', body: { password } }),
-  authLogin: (password, code) => request('/auth/login', { method: 'POST', body: { password, code } }),
+  authSetup: (username, password) => request('/auth/setup', { method: 'POST', body: { username, password } }),
+  authLogin: (username, password) => request('/auth/login', { method: 'POST', body: { username, password } }),
   authLogout: () => request('/auth/logout', { method: 'POST' }),
-  changePassword: (currentPassword, code, newPassword) =>
-    request('/auth/change-password', { method: 'POST', body: { currentPassword, code, newPassword } }),
+  changePassword: (currentPassword, newPassword) =>
+    request('/auth/change-password', { method: 'POST', body: { currentPassword, newPassword } }),
 
   settings: () => request('/settings'),
   updateSettings: (body) => request('/settings', { method: 'PUT', body }),
@@ -137,6 +137,7 @@ export const api = {
   createEmployeeShift: (employeeId, body) => request(`/employees/${employeeId}/shifts`, { method: 'POST', body }),
   deleteEmployeeShift: (employeeId, id) => request(`/employees/${employeeId}/shifts/${id}`, { method: 'DELETE' }),
   roster: (params) => request(`/roster${buildQuery(params)}`),
+  bulkAssignShifts: (body) => request('/roster/bulk', { method: 'POST', body }),
 
   // Leave & Holiday
   leaveTypes: () => request('/leave-types'),

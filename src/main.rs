@@ -68,7 +68,7 @@ fn print_help() {
            --port <port>      Port to listen on (default 3000, or PORT env)\n\
            --data-dir <path>  Folder for the local SQLite database (default ./data, or the data folder beside the exe on Windows)\n\
            --no-open          Do not open the web browser at startup (Windows opens it by default)\n\
-           --reset-admin      Remove the admin password and 2FA so you can set them up again\n\
+           --reset-admin      Remove all admin accounts and sessions so you can set up again\n\
            --help             Show this help\n\n\
          Environment:\n\
            HOST, PORT, TEMPO_DATA_DIR, TEMPO_STATIC_DIR, RUST_LOG"
@@ -119,6 +119,7 @@ fn build_router(state: AppState) -> Router {
         .route("/employees/{id}/shifts", get(handlers::list_employee_shifts).post(handlers::create_employee_shift))
         .route("/employees/{id}/shifts/{shift_id}", delete(handlers::delete_employee_shift))
         .route("/roster", get(handlers::get_roster))
+        .route("/roster/bulk", post(handlers::bulk_assign_shifts))
         // Leave & Holiday
         .route("/leave-types", get(handlers::list_leave_types).post(handlers::create_leave_type))
         .route("/leave-types/{id}", get(handlers::get_leave_type).put(handlers::update_leave_type).delete(handlers::delete_leave_type))
@@ -273,7 +274,7 @@ async fn main() {
                 );
                 let _ = conn.execute("DELETE FROM admin_users", []);
                 let _ = conn.execute("DELETE FROM sessions", []);
-                println!("Admin login was reset. Start Tempo again to create a new admin password and 2FA secret.");
+                println!("Admin login was reset. Start Tempo again to create a new master admin account.");
             }
             Err(err) => eprintln!("Could not open the local database {}: {err}", db_path.display()),
         }

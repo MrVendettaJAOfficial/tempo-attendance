@@ -645,7 +645,7 @@ export default function AttendancePage() {
               <input
                 type="text"
                 maxLength={200}
-                placeholder="For example: forgot to scan at lunch"
+                placeholder="Add a note"
                 value={punchModal.note}
                 onChange={(event) => setPunchModal((current) => ({ ...current, note: event.target.value }))}
               />

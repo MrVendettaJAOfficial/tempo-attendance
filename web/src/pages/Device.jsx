@@ -114,7 +114,7 @@ export default function DevicePage() {
   const [testResult, setTestResult] = useState(null);
   const [backups, setBackups] = useState(null);
   const [backupBusy, setBackupBusy] = useState('');
-  const [pwForm, setPwForm] = useState({ current: '', code: '', next: '', confirm: '' });
+  const [pwForm, setPwForm] = useState({ current: '', next: '', confirm: '' });
   const [pwBusy, setPwBusy] = useState(false);
   const [pwError, setPwError] = useState('');
 
@@ -289,7 +289,7 @@ export default function DevicePage() {
     }
     setPwBusy(true);
     try {
-      const result = await api.changePassword(pwForm.current, pwForm.code, pwForm.next);
+      const result = await api.changePassword(pwForm.current, pwForm.next);
       toast.success(result.message);
       window.setTimeout(() => window.location.assign('/'), 800);
     } catch (err) {
@@ -440,7 +440,7 @@ export default function DevicePage() {
                 inputMode="decimal"
                 value={draft.deviceIp}
                 onChange={updateDraft('deviceIp')}
-                placeholder="192.168.1.201"
+                placeholder="Terminal IP address"
                 autoComplete="off"
                 spellCheck="false"
               />
@@ -636,10 +636,10 @@ export default function DevicePage() {
                 value={draft.currency}
                 onChange={updateDraft('currency')}
                 maxLength={8}
-                placeholder="USD"
+                placeholder="Currency code"
                 required
               />
-              <small>Short name, for example USD, BDT or INR.</small>
+              <small>Short currency code.</small>
             </label>
             <label className="field">
               <span>Hourly rate</span>
@@ -783,7 +783,7 @@ export default function DevicePage() {
             <span className="section-kicker">Admin</span>
             <h2>Change admin password</h2>
             <p className="section-sub">
-              The 2FA secret stays the same. You need a current 6-digit code from your authenticator app to change the password.
+              You need your current password to change it. Changing it logs out all sessions for your account.
             </p>
           </div>
           <span className="section-icon">
@@ -799,17 +799,6 @@ export default function DevicePage() {
               value={pwForm.current}
               onChange={(event) => setPwForm((current) => ({ ...current, current: event.target.value }))}
               autoComplete="current-password"
-              required
-            />
-          </label>
-          <label className="field">
-            <span>2FA code</span>
-            <input
-              type="text"
-              inputMode="numeric"
-              value={pwForm.code}
-              onChange={(event) => setPwForm((current) => ({ ...current, code: event.target.value.replace(/\D/g, '').slice(0, 6) }))}
-              placeholder="6-digit code"
               required
             />
           </label>

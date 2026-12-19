@@ -111,6 +111,7 @@ CREATE TABLE IF NOT EXISTS attendance_logs (
 
 CREATE TABLE IF NOT EXISTS sessions (
     token TEXT PRIMARY KEY,
+    admin_user_id INTEGER,
     created_at TEXT NOT NULL,
     expires_at TEXT NOT NULL
 );
@@ -273,8 +274,14 @@ pub fn init(db_path: &Path) -> rusqlite::Result<()> {
         )?;
     }
     // Migrate legacy admin settings to admin_users table
+    ensure_column(&conn, "sessions", "admin_user_id", "INTEGER")?;
     let now = chrono::Local::now().format("%Y-%m-%dT%H:%M:%S").to_string();
     migrate_legacy_admin(&tx, &now)?;
+    // Old role names map onto the read/write permission roles.
+    tx.execute_batch(
+        "UPDATE admin_users SET role = 'read_write' WHERE role IN ('admin', 'manager');
+         UPDATE admin_users SET role = 'read_only' WHERE role = 'viewer';",
+    )?;
     tx.commit()?;
     Ok(())
 }
@@ -810,6 +817,85 @@ pub fn create_employee_shift(
         params![employee_id, shift_id, day_of_week, effective_date, effective_from, effective_to, now],
     )?;
     Ok(conn.last_insert_rowid())
+}
+
+/// Assign shifts to several employees, shifts and weekdays in one transaction.
+pub fn create_employee_shifts_bulk(
+    conn: &mut Connection,
+    employee_ids: &[i64],
+    shift_ids: &[i64],
+    days_of_week: &[i64],
+    effective_date: Option<&str>,
+    effective_from: &str,
+    effective_to: Option<&str>,
+    now: &str,
+) -> rusqlite::Result<usize> {
+    let tx = conn.transaction()?;
+    let mut written = 0;
+    for &employee_id in employee_ids {
+        for &shift_id in shift_ids {
+            for &day_of_week in days_of_week {
+                written += upsert_shift_slot(
+                    &tx,
+                    employee_id,
+                    shift_id,
+                    Some(day_of_week),
+                    None,
+                    effective_from,
+                    effective_to,
+                    now,
+                )?;
+            }
+            if let Some(date) = effective_date {
+                written += upsert_shift_slot(
+                    &tx,
+                    employee_id,
+                    shift_id,
+                    None,
+                    Some(date),
+                    effective_from,
+                    effective_to,
+                    now,
+                )?;
+            }
+        }
+    }
+    tx.commit()?;
+    Ok(written)
+}
+
+fn upsert_shift_slot(
+    conn: &Connection,
+    employee_id: i64,
+    shift_id: i64,
+    day_of_week: Option<i64>,
+    effective_date: Option<&str>,
+    effective_from: &str,
+    effective_to: Option<&str>,
+    now: &str,
+) -> rusqlite::Result<usize> {
+    let existing: Option<i64> = conn
+        .query_row(
+            "SELECT id FROM employee_shifts
+             WHERE employee_id = ?1 AND day_of_week IS ?2 AND effective_date IS ?3 AND effective_from = ?4
+             LIMIT 1",
+            params![employee_id, day_of_week, effective_date, effective_from],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if let Some(id) = existing {
+        conn.execute(
+            "UPDATE employee_shifts SET shift_id = ?1, effective_to = ?2
+             WHERE id = ?3 AND (shift_id != ?1 OR effective_to IS NOT ?2)",
+            params![shift_id, effective_to, id],
+        )
+    } else {
+        conn.execute(
+            "INSERT INTO employee_shifts(employee_id, shift_id, day_of_week, effective_date, effective_from, effective_to, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![employee_id, shift_id, day_of_week, effective_date, effective_from, effective_to, now],
+        )
+    }
 }
 
 pub fn delete_employee_shift(conn: &mut Connection, id: i64) -> rusqlite::Result<()> {
@@ -1352,14 +1438,13 @@ pub fn create_admin_user(
     conn: &mut Connection,
     username: &str,
     password_hash: &str,
-    totp_secret: Option<&str>,
     role: &str,
     now: &str,
 ) -> rusqlite::Result<i64> {
     conn.execute(
-        "INSERT INTO admin_users(username, password_hash, totp_secret, role, active, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, 1, ?5, ?5)",
-        params![username, password_hash, totp_secret, role, now],
+        "INSERT INTO admin_users(username, password_hash, role, active, created_at, updated_at)
+         VALUES (?1, ?2, ?3, 1, ?4, ?4)",
+        params![username, password_hash, role, now],
     )?;
     Ok(conn.last_insert_rowid())
 }
@@ -1383,20 +1468,12 @@ pub fn update_admin_user_password(
     conn: &mut Connection,
     id: i64,
     password_hash: &str,
-    totp_secret: Option<&str>,
     now: &str,
 ) -> rusqlite::Result<()> {
-    if let Some(secret) = totp_secret {
-        conn.execute(
-            "UPDATE admin_users SET password_hash = ?1, totp_secret = ?2, updated_at = ?3 WHERE id = ?4",
-            params![password_hash, secret, now, id],
-        )?;
-    } else {
-        conn.execute(
-            "UPDATE admin_users SET password_hash = ?1, updated_at = ?2 WHERE id = ?3",
-            params![password_hash, now, id],
-        )?;
-    }
+    conn.execute(
+        "UPDATE admin_users SET password_hash = ?1, updated_at = ?2 WHERE id = ?3",
+        params![password_hash, now, id],
+    )?;
     Ok(())
 }
 
@@ -1429,17 +1506,11 @@ pub fn migrate_legacy_admin(conn: &Connection, now: &str) -> rusqlite::Result<()
             [],
             |row| row.get(0),
         ).unwrap_or_default();
-        let totp_secret: String = conn.query_row(
-            "SELECT value FROM settings WHERE key = 'admin_totp_secret'",
-            [],
-            |row| row.get(0),
-        ).unwrap_or_default();
-        
-        if !password_hash.trim().is_empty() && !totp_secret.trim().is_empty() {
+        if !password_hash.trim().is_empty() {
             conn.execute(
-                "INSERT INTO admin_users(username, password_hash, totp_secret, role, active, created_at, updated_at)
-                 VALUES ('admin', ?1, ?2, 'super_admin', 1, ?3, ?3)",
-                params![password_hash, totp_secret, now],
+                "INSERT INTO admin_users(username, password_hash, role, active, created_at, updated_at)
+                 VALUES ('admin', ?1, 'super_admin', 1, ?2, ?2)",
+                params![password_hash, now],
             )?;
         }
     }

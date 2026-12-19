@@ -449,7 +449,7 @@ export default function LeavePage() {
                 type="text"
                 value={typeForm.name}
                 onChange={(e) => setTypeForm({ ...typeForm, name: e.target.value })}
-                placeholder="e.g. Annual Leave, Sick Leave"
+                placeholder="Leave type name"
                 maxLength={50}
                 required
                 autoFocus
@@ -481,7 +481,7 @@ export default function LeavePage() {
                 max="365"
                 value={typeForm.maxDaysPerYear}
                 onChange={(e) => setTypeForm({ ...typeForm, maxDaysPerYear: e.target.value })}
-                placeholder="e.g. 21"
+                placeholder="Days"
               />
               <small>Leave empty for unlimited.</small>
             </label>

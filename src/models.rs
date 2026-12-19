@@ -235,9 +235,8 @@ pub struct PunchEditInput {
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LoginInput {
+    pub username: String,
     pub password: String,
-    #[serde(default)]
-    pub code: String,
 }
 
 /// Convert "H:MM" or "HH:MM" to minutes after midnight.
@@ -272,7 +271,7 @@ impl SettingsUpdate {
             return Err("The terminal address is too long.".to_string());
         }
         if ip.chars().any(|c| c.is_whitespace() || c == '/' || c == '\\') {
-            return Err("Enter the terminal address only, for example 192.168.1.201.".to_string());
+            return Err("Enter the terminal address only, such as an IP address.".to_string());
         }
         if self.device_port == 0 {
             return Err("The port must be between 1 and 65535.".to_string());
@@ -326,7 +325,7 @@ impl SettingsUpdate {
         }
         let currency = self.currency.trim().to_uppercase();
         if currency.is_empty() || currency.len() > 8 {
-            return Err("Enter a short currency name, for example USD or BDT.".to_string());
+            return Err("Enter a short currency code.".to_string());
         }
         let backup_interval = match self.backup_interval.trim().to_lowercase().as_str() {
             "hourly" => "hourly".to_string(),
@@ -626,36 +625,48 @@ pub struct AdminUserInput {
     pub username: String,
     pub password: String,
     pub role: String,
-    pub totp_secret: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AdminUserUpdateInput {
+    pub username: String,
+    pub role: String,
+    #[serde(default)]
+    pub active: Option<bool>,
+}
+
+pub fn validate_username(value: &str) -> Result<String, String> {
+    let username = value.trim().to_string();
+    if username.is_empty() {
+        return Err("Enter a username.".to_string());
+    }
+    if username.chars().count() > 50 {
+        return Err("Username must be 50 characters or fewer.".to_string());
+    }
+    if !username.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.')) {
+        return Err("Username can only contain letters, numbers, dots, dashes, and underscores.".to_string());
+    }
+    Ok(username)
 }
 
 impl AdminUserInput {
     pub fn validated(self) -> Result<Self, String> {
-        let username = self.username.trim().to_string();
-        if username.is_empty() {
-            return Err("Enter a username.".to_string());
-        }
-        if username.len() > 50 {
-            return Err("Username must be 50 characters or fewer.".to_string());
-        }
-        if !username.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.')) {
-            return Err("Username can only contain letters, numbers, dots, dashes, and underscores.".to_string());
-        }
-        if self.password.len() < 8 {
+        let username = validate_username(&self.username)?;
+        if self.password.chars().count() < 8 {
             return Err("Password must be at least 8 characters.".to_string());
         }
-        if self.password.len() > 200 {
+        if self.password.chars().count() > 200 {
             return Err("Password is too long.".to_string());
         }
         let role = match self.role.as_str() {
-            "super_admin" | "admin" | "manager" | "viewer" => self.role.clone(),
-            _ => return Err("Role must be one of: super_admin, admin, manager, viewer.".to_string()),
+            "read_only" | "write_only" | "read_write" => self.role.clone(),
+            _ => return Err("Permission must be one of: read_only, write_only, read_write.".to_string()),
         };
         Ok(Self {
             username,
             password: self.password,
             role,
-            totp_secret: self.totp_secret,
         })
     }
 }
@@ -663,9 +674,7 @@ impl AdminUserInput {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AdminPasswordChangeInput {
-    pub current_password: String,
     pub new_password: String,
-    pub totp_code: String,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -678,10 +687,10 @@ pub struct AdminRole {
 
 pub fn admin_roles() -> Vec<AdminRole> {
     vec![
-        AdminRole { value: "super_admin".to_string(), label: "Super Admin".to_string(), description: "Full access including admin management".to_string() },
-        AdminRole { value: "admin".to_string(), label: "Admin".to_string(), description: "Full access to all features except admin management".to_string() },
-        AdminRole { value: "manager".to_string(), label: "Manager".to_string(), description: "Can manage employees, attendance, shifts, leave, but not settings".to_string() },
-        AdminRole { value: "viewer".to_string(), label: "Viewer".to_string(), description: "Read-only access to dashboard, attendance, reports".to_string() },
+        AdminRole { value: "super_admin".to_string(), label: "Master Admin".to_string(), description: "Full access and can manage sub-admins".to_string() },
+        AdminRole { value: "read_write".to_string(), label: "Read & write".to_string(), description: "Can view and change all data".to_string() },
+        AdminRole { value: "read_only".to_string(), label: "Read only".to_string(), description: "Can view data but cannot make changes".to_string() },
+        AdminRole { value: "write_only".to_string(), label: "Write only".to_string(), description: "Can make changes but cannot view pages".to_string() },
     ]
 }
 

@@ -67,7 +67,7 @@ function AppShell() {
 
   return (
     <Routes>
-      <Route element={<Layout />}>
+      <Route element={<Layout user={auth.user} />}>
         <Route index element={<Dashboard />} />
         <Route path="attendance" element={<Attendance />} />
         <Route path="employees" element={<Employees />} />
@@ -78,7 +78,10 @@ function AppShell() {
         <Route path="shifts" element={<Shifts />} />
         <Route path="roster" element={<Roster />} />
         <Route path="leave" element={<Leave />} />
-        <Route path="admin-users" element={<AdminUsers />} />
+        <Route
+          path="admin-users"
+          element={auth.user?.isMaster ? <AdminUsers user={auth.user} /> : <Navigate to="/" replace />}
+        />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>
     </Routes>

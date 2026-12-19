@@ -61,7 +61,7 @@ function EmployeeModal({ employee, departments, onClose, onSaved }) {
     try {
       const parseOptional = (value) => (String(value).trim() === '' ? null : Number(value));
       if (form.requiredHours !== '' && (!Number.isFinite(Number(form.requiredHours)) || Number(form.requiredHours) <= 0)) {
-        throw new Error('Enter valid duty hours, for example 8 or 8.5.');
+        throw new Error('Enter valid duty hours.');
       }
       for (const [label, value] of [['hourly rate', form.hourlyRate], ['overtime rate', form.overtimeRate]]) {
         if (value !== '' && (!Number.isFinite(Number(value)) || Number(value) < 0)) {
@@ -145,7 +145,7 @@ function EmployeeModal({ employee, departments, onClose, onSaved }) {
             type="text"
             value={form.pin}
             onChange={update('pin')}
-            placeholder="e.g. 1001"
+            placeholder="PIN"
             maxLength={32}
             autoComplete="off"
             required
@@ -158,7 +158,7 @@ function EmployeeModal({ employee, departments, onClose, onSaved }) {
             type="text"
             value={form.name}
             onChange={update('name')}
-            placeholder="e.g. Amina Yusuf"
+            placeholder="Employee name"
             maxLength={100}
             autoComplete="off"
             required
@@ -173,7 +173,7 @@ function EmployeeModal({ employee, departments, onClose, onSaved }) {
             list="department-suggestions"
             value={form.department}
             onChange={update('department')}
-            placeholder="e.g. Finance"
+            placeholder="Department"
             maxLength={80}
           />
           <datalist id="department-suggestions">
@@ -190,7 +190,7 @@ function EmployeeModal({ employee, departments, onClose, onSaved }) {
             type="text"
             value={form.role}
             onChange={update('role')}
-            placeholder="e.g. Accounts officer"
+            placeholder="Job title"
             maxLength={80}
           />
         </label>
@@ -201,7 +201,7 @@ function EmployeeModal({ employee, departments, onClose, onSaved }) {
             <option value="multiple">Multiple sessions — punches pair as In/Out, In/Out…</option>
           </select>
           <small>
-            Use multiple sessions for split shifts. Example: 10:00–15:00 and 22:00–01:00. A session that ends after midnight can pair with
+            Use multiple sessions for split shifts. A session that ends after midnight can pair with
             the next morning.
           </small>
         </label>
