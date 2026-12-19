@@ -120,11 +120,11 @@ export default function RosterPage() {
   };
 
   const openAssign = (employee, dateStr) => {
-    const existing = getRosterForDay(employee.id, dateStr);
+    const existing = employee ? getRosterForDay(employee.id, dateStr) : null;
     const d = parseDateStr(dateStr);
     const dayOfWeek = d ? d.getDay() : null;
     setForm({
-      employeeId: employee.id,
+      employeeId: employee ? employee.id : '',
       shiftId: existing?.employeeShift.shiftId || '',
       dayOfWeek: existing?.employeeShift.dayOfWeek ?? dayOfWeek,
       effectiveDate: existing?.employeeShift.effectiveDate || '',
@@ -140,6 +140,10 @@ export default function RosterPage() {
   const handleSubmit = async (e) => {
     e.preventDefault();
     setFormError('');
+    if (!form.employeeId) {
+      setFormError('Choose an employee.');
+      return;
+    }
     if (!form.shiftId) {
       setFormError('Choose a shift.');
       return;
@@ -162,7 +166,7 @@ export default function RosterPage() {
         // Delete old and create new (simpler than update)
         await api.deleteEmployeeShift(modal.existing.employeeShift.employeeId, modal.existing.employeeShift.id);
       }
-      await api.createEmployeeShift(form.employeeId, payload);
+      await api.createEmployeeShift(payload.employeeId, payload);
       toast.success('Roster assignment saved.');
       closeModal();
       loadRoster();
@@ -222,8 +226,11 @@ export default function RosterPage() {
           <p className="page-sub">Assign shifts to employees by day or specific dates. Click a cell to assign or change.</p>
         </div>
         <div className="page-actions">
-          <button type="button" className="btn btn-primary" onClick={loadRoster}>
+          <button type="button" className="btn btn-secondary" onClick={loadRoster}>
             <Calendar size={16} /> Refresh
+          </button>
+          <button type="button" className="btn btn-primary" onClick={() => openAssign(null, todayStr())}>
+            <Plus size={16} /> Assign shift
           </button>
         </div>
       </header>
@@ -302,7 +309,7 @@ export default function RosterPage() {
       {modal && (
         <Modal
           title={modal.existing ? 'Edit assignment' : 'Assign shift'}
-          subtitle={modal.employee ? `${modal.employee.name} · ${formatDateShort(modal.date)}` : ''}
+          subtitle={modal.employee ? `${modal.employee.name} · ${formatDateShort(modal.date)}` : 'Choose an employee, shift and dates.'}
           onClose={closeModal}
           footer={
             <>
@@ -323,7 +330,8 @@ export default function RosterPage() {
           <form id="roster-form" onSubmit={handleSubmit} className="form-grid">
             <label className="field">
               <span>Employee</span>
-              <select value={form.employeeId} onChange={(e) => setForm({ ...form, employeeId: e.target.value })} disabled>
+              <select value={form.employeeId} onChange={(e) => setForm({ ...form, employeeId: e.target.value })} required>
+                <option value="">Choose an employee</option>
                 {employees.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}
               </select>
             </label>
