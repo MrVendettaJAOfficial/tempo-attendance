@@ -3653,6 +3653,19 @@ p {
   background: #f8fafc;
 }
 
+.qr-box {
+  display: flex;
+  justify-content: center;
+  padding: 14px;
+  border: 1px solid var(--border, #e2e8f0);
+  border-radius: 10px;
+  background: #fff;
+}
+
+.qr-box svg {
+  display: block;
+}
+
 .secret-box code {
   font-size: 0.95rem;
   font-weight: 700;

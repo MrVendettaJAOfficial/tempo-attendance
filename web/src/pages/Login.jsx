@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Check, Copy, KeyRound, Lock, ShieldCheck, Smartphone } from 'lucide-react';
+import { QRCodeSVG } from 'qrcode.react';
 import { api } from '../api.js';
 import { Notice, Spinner } from '../components/ui.jsx';
 
@@ -90,8 +91,12 @@ export default function Login({ setupRequired: initialSetup, onDone }) {
           <div className="login-body">
             <h1>Connect your authenticator app</h1>
             <p className="login-sub">
-              Open Google Authenticator, Authy, Microsoft Authenticator or any TOTP app. Add a new account and enter this secret key:
+              Open Google Authenticator, Authy, Microsoft Authenticator or any TOTP app. Scan this QR code with the phone camera:
             </p>
+            <div className="qr-box">
+              <QRCodeSVG value={secretData.otpauthUri} size={180} marginSize={2} level="M" />
+            </div>
+            <p className="login-sub">Or add the account manually and enter this secret key:</p>
             <div className="secret-box">
               <code>{secretDisplay}</code>
               <button type="button" className="btn btn-secondary btn-sm" onClick={copySecret}>
