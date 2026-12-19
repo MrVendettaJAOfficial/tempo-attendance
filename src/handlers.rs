@@ -569,7 +569,7 @@ pub async fn create_employee_shift(
 
 pub async fn delete_employee_shift(
     State(state): State<AppState>,
-    Path(id): Path<i64>,
+    Path((_employee_id, id)): Path<(i64, i64)>,
 ) -> AppResult<Json<Value>> {
     with_db(&state, move |conn| {
         db::delete_employee_shift(conn, id)?;

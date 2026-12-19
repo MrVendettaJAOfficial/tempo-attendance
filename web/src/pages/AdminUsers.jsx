@@ -47,6 +47,7 @@ export default function AdminUsersPage() {
     role: 'admin',
     currentPassword: '',
     newPassword: '',
+    confirmPassword: '',
     totpCode: '',
   });
   const [formError, setFormError] = useState('');
@@ -86,7 +87,7 @@ export default function AdminUsersPage() {
   };
 
   const openPassword = (user) => {
-    setForm({ currentPassword: '', newPassword: '', totpCode: '' });
+    setForm({ currentPassword: '', newPassword: '', confirmPassword: '', totpCode: '' });
     setFormError('');
     setModal({ user, mode: 'password' });
   };
@@ -119,6 +120,10 @@ export default function AdminUsersPage() {
         setFormError('New password must be at least 8 characters.');
         return;
       }
+      if (form.newPassword !== form.confirmPassword) {
+        setFormError('The two new passwords do not match.');
+        return;
+      }
     }
     setSaving(true);
     try {
@@ -137,9 +142,9 @@ export default function AdminUsersPage() {
         toast.success('Admin user updated.');
       } else if (modal.mode === 'password') {
         await api.changeAdminPassword(modal.user.id, {
-          current_password: form.currentPassword,
-          new_password: form.newPassword,
-          totp_code: form.totpCode,
+          currentPassword: form.currentPassword,
+          newPassword: form.newPassword,
+          totpCode: form.totpCode,
         });
         toast.success('Password changed.');
       }
@@ -212,7 +217,7 @@ export default function AdminUsersPage() {
         </div>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '12px' }}>
           {roles.map((role) => (
-            <div key={role.value} className="role-badge" style={{ borderLeftColor: `var(--${role.color})` }}>
+            <div key={role.value} className="role-badge" style={{ borderLeftColor: `var(--${ROLE_INFO[role.value]?.color || 'slate'})` }}>
               <strong>{role.label}</strong>
               <span>{role.description}</span>
             </div>
@@ -257,10 +262,8 @@ export default function AdminUsersPage() {
                     <td>
                       <StatusBadge status={user.active ? 'present' : 'absent'} />
                     </td>
-                    <td>{user.last_login_at ? user.last_login_at.split('T')[0] : 'Never'}</td>
-                    <td>{user.created_at.split('T')[0]}</td>
-                    <td>
-                                          </td>
+                    <td>{user.lastLoginAt ? user.lastLoginAt.split('T')[0] : 'Never'}</td>
+                    <td>{user.createdAt.split('T')[0]}</td>
                     <td>
                       <AdminUserActions
                         user={user}
@@ -403,12 +406,11 @@ export default function AdminUsersPage() {
               <span>Confirm new password</span>
               <input
                 type={showPassword ? 'text' : 'password'}
-                value={form.newPassword}
-                onChange={(e) => setForm({ ...form, newPassword: e.target.value })}
+                value={form.confirmPassword}
+                onChange={(e) => setForm({ ...form, confirmPassword: e.target.value })}
                 autoComplete="new-password"
                 minLength={8}
                 required
-                readOnly
               />
               <small>Must match the new password above.</small>
             </label>

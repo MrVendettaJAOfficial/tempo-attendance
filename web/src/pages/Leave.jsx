@@ -68,7 +68,7 @@ export default function LeavePage() {
       const [types, emps, reqs] = await Promise.all([
         api.leaveTypes(),
         api.employees(),
-        api.listLeaveRequests({ status: statusFilter || undefined, employee_id: employeeFilter ? Number(employeeFilter) : undefined, from: fromFilter, to: toFilter }),
+        api.listLeaveRequests({ status: statusFilter || undefined, employeeId: employeeFilter ? Number(employeeFilter) : undefined, from: fromFilter, to: toFilter }),
       ]);
       setLeaveTypes(types);
       setEmployees(emps.employees || []);
@@ -95,9 +95,9 @@ export default function LeavePage() {
     setTypeForm({
       name: lt.name,
       color: lt.color,
-      requiresApproval: lt.requires_approval,
+      requiresApproval: lt.requiresApproval,
       paid: lt.paid,
-      maxDaysPerYear: lt.max_days_per_year || '',
+      maxDaysPerYear: lt.maxDaysPerYear || '',
     });
     setTypeFormError('');
     setTypeModal({ type: lt, mode: 'edit' });
@@ -117,9 +117,9 @@ export default function LeavePage() {
       const payload = {
         name: typeForm.name.trim(),
         color: typeForm.color,
-        requires_approval: typeForm.requiresApproval,
+        requiresApproval: typeForm.requiresApproval,
         paid: typeForm.paid,
-        max_days_per_year: typeForm.maxDaysPerYear ? Number(typeForm.maxDaysPerYear) : null,
+        maxDaysPerYear: typeForm.maxDaysPerYear ? Number(typeForm.maxDaysPerYear) : null,
       };
       if (typeModal.mode === 'create') {
         await api.createLeaveType(payload);
@@ -182,10 +182,10 @@ export default function LeavePage() {
     setSaving(true);
     try {
       const payload = {
-        employee_id: Number(requestForm.employeeId),
-        leave_type_id: Number(requestForm.leaveTypeId),
-        from_date: requestForm.fromDate,
-        to_date: requestForm.toDate,
+        employeeId: Number(requestForm.employeeId),
+        leaveTypeId: Number(requestForm.leaveTypeId),
+        fromDate: requestForm.fromDate,
+        toDate: requestForm.toDate,
         reason: requestForm.reason,
       };
       await api.createLeaveRequest(payload);
@@ -276,10 +276,10 @@ export default function LeavePage() {
                       <span className={`badge ${lt.paid ? 'badge-green' : 'badge-amber'}`}>
                         {lt.paid ? 'Paid' : 'Unpaid'}
                       </span>
-                      <span className={`badge ${lt.requires_approval ? 'badge-info' : 'badge-slate'}`}>
-                        {lt.requires_approval ? 'Needs approval' : 'Auto-approved'}
+                      <span className={`badge ${lt.requiresApproval ? 'badge-info' : 'badge-slate'}`}>
+                        {lt.requiresApproval ? 'Needs approval' : 'Auto-approved'}
                       </span>
-                      {lt.max_days_per_year && <span className="badge badge-slate">Max {lt.max_days_per_year}/year</span>}
+                      {lt.maxDaysPerYear && <span className="badge badge-slate">Max {lt.maxDaysPerYear}/year</span>}
                     </span>
                   </div>
                   <div className="shift-color-dot" style={{ background: lt.color }} />
@@ -380,19 +380,19 @@ export default function LeavePage() {
                   <tr key={req.id}>
                     <td>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                        <Avatar name={req.employee_name} size="sm" />
-                        <span>{req.employee_name}</span>
+                        <Avatar name={req.employeeName} size="sm" />
+                        <span>{req.employeeName}</span>
                       </div>
                     </td>
                     <td>
-                      <span className="badge" style={{ background: req.leave_type_color + '20', color: req.leave_type_color }}>
-                        {req.leave_type_name}
+                      <span className="badge" style={{ background: req.leaveTypeColor + '20', color: req.leaveTypeColor }}>
+                        {req.leaveTypeName}
                       </span>
                     </td>
                     <td>
-                      {formatDateShort(req.from_date)} – {formatDateShort(req.to_date)}
+                      {formatDateShort(req.fromDate)} – {formatDateShort(req.toDate)}
                     </td>
-                    <td>{inclusiveDays(req.from_date, req.to_date)}</td>
+                    <td>{inclusiveDays(req.fromDate, req.toDate)}</td>
                     <td style={{ maxWidth: '200px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                       {req.reason || '—'}
                     </td>
@@ -493,7 +493,7 @@ export default function LeavePage() {
       {requestModal && (
         <Modal
           title={requestModal.mode === 'create' ? 'New leave request' : 'View leave request'}
-          subtitle={requestModal.request ? `${requestModal.request.employee_name} · ${formatDateShort(requestModal.request.from_date)} – ${formatDateShort(requestModal.request.to_date)}` : ''}
+          subtitle={requestModal.request ? `${requestModal.request.employeeName} · ${formatDateShort(requestModal.request.fromDate)} – ${formatDateShort(requestModal.request.toDate)}` : ''}
           onClose={closeRequestModal}
           footer={
             <>
@@ -511,13 +511,13 @@ export default function LeavePage() {
           {requestModal.mode === 'view' && requestModal.request && (
             <div className="form-grid" style={{ marginBottom: '16px' }}>
               <label className="field"><span>Status</span><StatusBadge status={requestModal.request.status} /></label>
-              <label className="field"><span>Employee</span><input type="text" value={requestModal.request.employee_name} readOnly /></label>
-              <label className="field"><span>Type</span><input type="text" value={requestModal.request.leave_type_name} readOnly /></label>
-              <label className="field"><span>Period</span><input type="text" value={`${formatDateShort(requestModal.request.from_date)} – ${formatDateShort(requestModal.request.to_date)}`} readOnly /></label>
-              <label className="field"><span>Days</span><input type="text" value={String(inclusiveDays(requestModal.request.from_date, requestModal.request.to_date))} readOnly /></label>
+              <label className="field"><span>Employee</span><input type="text" value={requestModal.request.employeeName} readOnly /></label>
+              <label className="field"><span>Type</span><input type="text" value={requestModal.request.leaveTypeName} readOnly /></label>
+              <label className="field"><span>Period</span><input type="text" value={`${formatDateShort(requestModal.request.fromDate)} – ${formatDateShort(requestModal.request.toDate)}`} readOnly /></label>
+              <label className="field"><span>Days</span><input type="text" value={String(inclusiveDays(requestModal.request.fromDate, requestModal.request.toDate))} readOnly /></label>
               <label className="field field-full"><span>Reason</span><textarea readOnly rows={3}>{requestModal.request.reason}</textarea></label>
               {requestModal.request.approver && (
-                <label className="field field-full"><span>Approved by</span><input type="text" value={`${requestModal.request.approver} at ${requestModal.request.approved_at ? formatDateShort(requestModal.request.approved_at) : ''}`} readOnly /></label>
+                <label className="field field-full"><span>Approved by</span><input type="text" value={`${requestModal.request.approver} at ${requestModal.request.approvedAt ? formatDateShort(requestModal.request.approvedAt) : ''}`} readOnly /></label>
               )}
             </div>
           )}

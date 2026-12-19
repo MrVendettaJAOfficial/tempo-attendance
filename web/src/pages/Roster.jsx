@@ -6,6 +6,7 @@ import {
   ChevronLeft,
   ChevronRight,
   UserPlus,
+  Save,
   X,
 } from 'lucide-react';
 import { api } from '../api.js';
@@ -81,6 +82,8 @@ export default function RosterPage() {
       setRoster(data);
     } catch (err) {
       setError(err.message);
+    } finally {
+      setLoading(false);
     }
   }, [viewMonth]);
 
@@ -104,14 +107,14 @@ export default function RosterPage() {
 
   const getRosterForDay = (employeeId, dateStr) => {
     return roster.find(r =>
-      r.employee_shift.employee_id === employeeId &&
-      ((r.employee_shift.effective_date === dateStr) ||
-       (r.employee_shift.day_of_week !== null &&
-        r.employee_shift.effective_date === null &&
+      r.employeeShift.employeeId === employeeId &&
+      ((r.employeeShift.effectiveDate === dateStr) ||
+       (r.employeeShift.dayOfWeek !== null &&
+        r.employeeShift.effectiveDate === null &&
         parseDateStr(dateStr) &&
-        parseDateStr(dateStr).getDay() === r.employee_shift.day_of_week &&
-        dateStr >= r.employee_shift.effective_from &&
-        (r.employee_shift.effective_to === null || dateStr <= r.employee_shift.effective_to))
+        parseDateStr(dateStr).getDay() === r.employeeShift.dayOfWeek &&
+        dateStr >= r.employeeShift.effectiveFrom &&
+        (r.employeeShift.effectiveTo === null || dateStr <= r.employeeShift.effectiveTo))
       )
     );
   };
@@ -122,11 +125,11 @@ export default function RosterPage() {
     const dayOfWeek = d ? d.getDay() : null;
     setForm({
       employeeId: employee.id,
-      shiftId: existing?.employee_shift.shift_id || '',
-      dayOfWeek: existing?.employee_shift.day_of_week ?? dayOfWeek,
-      effectiveDate: existing?.employee_shift.effective_date || '',
-      effectiveFrom: existing?.employee_shift.effective_from || dateStr,
-      effectiveTo: existing?.employee_shift.effective_to || '',
+      shiftId: existing?.employeeShift.shiftId || '',
+      dayOfWeek: existing?.employeeShift.dayOfWeek ?? dayOfWeek,
+      effectiveDate: existing?.employeeShift.effectiveDate || '',
+      effectiveFrom: existing?.employeeShift.effectiveFrom || dateStr,
+      effectiveTo: existing?.employeeShift.effectiveTo || '',
     });
     setFormError('');
     setModal({ employee, date: dateStr, existing });
@@ -148,16 +151,16 @@ export default function RosterPage() {
     setSaving(true);
     try {
       const payload = {
-        employee_id: form.employeeId,
-        shift_id: Number(form.shiftId),
-        day_of_week: form.dayOfWeek !== null && form.dayOfWeek !== '' ? Number(form.dayOfWeek) : null,
-        effective_date: form.effectiveDate || null,
-        effective_from: form.effectiveFrom,
-        effective_to: form.effectiveTo || null,
+        employeeId: Number(form.employeeId),
+        shiftId: Number(form.shiftId),
+        dayOfWeek: form.dayOfWeek !== null && form.dayOfWeek !== '' ? Number(form.dayOfWeek) : null,
+        effectiveDate: form.effectiveDate || null,
+        effectiveFrom: form.effectiveFrom,
+        effectiveTo: form.effectiveTo || null,
       };
       if (modal.existing) {
         // Delete old and create new (simpler than update)
-        await api.deleteEmployeeShift(modal.existing.employee_shift.id);
+        await api.deleteEmployeeShift(modal.existing.employeeShift.employeeId, modal.existing.employeeShift.id);
       }
       await api.createEmployeeShift(form.employeeId, payload);
       toast.success('Roster assignment saved.');
@@ -171,9 +174,9 @@ export default function RosterPage() {
   };
 
   const handleDelete = async (entry) => {
-    if (!window.confirm(`Remove this shift assignment for ${entry.employee_name}?`)) return;
+    if (!window.confirm(`Remove this shift assignment for ${entry.employeeName}?`)) return;
     try {
-      await api.deleteEmployeeShift(entry.employee_shift.employee_id, entry.employee_shift.id);
+      await api.deleteEmployeeShift(entry.employeeShift.employeeId, entry.employeeShift.id);
       toast.success('Assignment removed.');
       loadRoster();
     } catch (err) {
@@ -200,6 +203,12 @@ export default function RosterPage() {
     }
     return days;
   }, [viewMonth]);
+
+  const weeks = useMemo(() => {
+    const out = [];
+    for (let i = 0; i < calendarDays.length; i += 7) out.push(calendarDays.slice(i, i + 7));
+    return out;
+  }, [calendarDays]);
 
   if (loading) return <PageLoader label="Loading roster…" />;
   if (error) return <ErrorBanner message={error} onRetry={loadRoster} />;
@@ -242,39 +251,50 @@ export default function RosterPage() {
                 ))}
               </tr>
             </thead>
-            <tbody>
-              {employees.map((emp) => (
-                <tr key={emp.id}>
-                  <td className="sticky-col employee-cell">
-                    <Avatar name={emp.name} size="sm" />
-                    <span>{emp.name}</span>
-                  </td>
-                  {calendarDays.map((dateStr, idx) => {
-                    const isCurrentMonth = dateStr.startsWith(viewMonth.slice(0, 7));
-                    const entry = getRosterForDay(emp.id, dateStr);
-                    const isWeekend = idx % 7 === 5 || idx % 7 === 6;
-                    return (
-                      <td
-                        key={dateStr}
-                        className={`roster-cell ${!isCurrentMonth ? 'other-month' : ''} ${isWeekend ? 'weekend' : ''} ${entry ? 'has-shift' : ''}`}
-                        onClick={() => openAssign(emp, dateStr)}
-                      >
-                        <div className="cell-date">{parseDateStr(dateStr).getDate()}</div>
-                        {entry && (
-                          <div
-                            className="cell-shift"
-                            style={{ background: entry.shift.color }}
-                            onClick={(e) => { e.stopPropagation(); handleDelete(entry); }}
-                          >
-                            {entry.shift.name}
-                          </div>
-                        )}
-                      </td>
-                    );
-                  })}
+            {weeks.map((week) => (
+              <tbody key={week[0]}>
+                <tr>
+                  <th className="sticky-col">
+                    {formatDateShort(week[0])} – {formatDateShort(week[6])}
+                  </th>
+                  {week.map((dateStr) => (
+                    <th key={dateStr}>{parseDateStr(dateStr).getDate()}</th>
+                  ))}
                 </tr>
-              ))}
-            </tbody>
+                {employees.map((emp) => (
+                  <tr key={emp.id}>
+                    <td className="sticky-col employee-cell">
+                      <Avatar name={emp.name} size="sm" />
+                      <span>{emp.name}</span>
+                    </td>
+                    {week.map((dateStr) => {
+                      const isCurrentMonth = dateStr.startsWith(viewMonth.slice(0, 7));
+                      const entry = getRosterForDay(emp.id, dateStr);
+                      const dayOfWeek = parseDateStr(dateStr).getDay();
+                      const isWeekend = dayOfWeek === 0 || dayOfWeek === 6;
+                      return (
+                        <td
+                          key={dateStr}
+                          className={`roster-cell ${!isCurrentMonth ? 'other-month' : ''} ${isWeekend ? 'weekend' : ''} ${entry ? 'has-shift' : ''}`}
+                          onClick={() => openAssign(emp, dateStr)}
+                        >
+                          <div className="cell-date">{parseDateStr(dateStr).getDate()}</div>
+                          {entry && (
+                            <div
+                              className="cell-shift"
+                              style={{ background: entry.shift.color }}
+                              onClick={(e) => { e.stopPropagation(); handleDelete(entry); }}
+                            >
+                              {entry.shift.name}
+                            </div>
+                          )}
+                        </td>
+                      );
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+            ))}
           </table>
         </div>
       )}
@@ -311,7 +331,7 @@ export default function RosterPage() {
               <span>Shift</span>
               <select value={form.shiftId} onChange={(e) => setForm({ ...form, shiftId: e.target.value })} required>
                 <option value="">Choose a shift</option>
-                {shifts.map((s) => <option key={s.id} value={s.id}>{s.name} ({s.start_time}–{s.end_time})</option>)}
+                {shifts.map((s) => <option key={s.id} value={s.id}>{s.name} ({s.startTime}–{s.endTime})</option>)}
               </select>
             </label>
             <label className="field">

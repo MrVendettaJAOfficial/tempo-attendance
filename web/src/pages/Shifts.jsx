@@ -65,9 +65,9 @@ export default function ShiftsPage() {
   const openEdit = (shift) => {
     setForm({
       name: shift.name,
-      startTime: shift.start_time,
-      endTime: shift.end_time,
-      crossesMidnight: shift.crosses_midnight,
+      startTime: shift.startTime,
+      endTime: shift.endTime,
+      crossesMidnight: shift.crossesMidnight,
       color: shift.color,
     });
     setFormError('');
@@ -91,9 +91,9 @@ export default function ShiftsPage() {
     try {
       const payload = {
         name: form.name.trim(),
-        start_time: form.startTime,
-        end_time: form.endTime,
-        crosses_midnight: form.crossesMidnight,
+        startTime: form.startTime,
+        endTime: form.endTime,
+        crossesMidnight: form.crossesMidnight,
         color: form.color,
       };
       if (modal.mode === 'create') {
@@ -156,8 +156,8 @@ export default function ShiftsPage() {
                 <div>
                   <strong>{shift.name}</strong>
                   <span className="shift-times">
-                    {shift.start_time} – {shift.end_time}
-                    {shift.crosses_midnight && <span className="badge badge-info"><Moon size={12} /> Overnight</span>}
+                    {shift.startTime} – {shift.endTime}
+                    {shift.crossesMidnight && <span className="badge badge-info"><Moon size={12} /> Overnight</span>}
                   </span>
                 </div>
                 <div className="shift-color-dot" style={{ background: shift.color }} />
