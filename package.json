@@ -1,0 +1,31 @@
+{
+  "name": "tempo-attendance",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Local-first attendance tracker for ZKTeco terminals, with a Rust server and a PC/mobile web app.",
+  "scripts": {
+    "dev": "concurrently -k -n rust,web -c green,cyan \"npm:dev:server\" \"npm:dev:web\"",
+    "dev:server": "cargo run",
+    "dev:web": "vite --host 127.0.0.1",
+    "build": "npm run build:web && npm run build:server",
+    "build:web": "vite build",
+    "build:server": "cargo build --release",
+    "build:windows": "npm run build:web && cargo build --release --target x86_64-pc-windows-gnu",
+    "start": "cargo run --release --",
+    "start:lan": "cargo run --release -- --lan",
+    "check": "cargo check && vite build"
+  },
+  "dependencies": {
+    "@fontsource-variable/plus-jakarta-sans": "^5.3.1",
+    "lucide-react": "^1.92.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-router-dom": "^7.18.7"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^6.3.1",
+    "concurrently": "^10.1.0",
+    "vite": "^8.4.4"
+  }
+}
