@@ -69,11 +69,22 @@ fn verify_label(code: u8) -> &'static str {
     }
 }
 
-/// Some older ZKTeco terminals accept UDP only and refuse a TCP connection.
+/// Some older ZKTeco terminals accept UDP only. They may refuse TCP, or
+/// silently drop it so the TCP attempt times out. Try UDP for both cases.
 fn should_try_udp(err: &ZkError) -> bool {
     matches!(
         err,
-        ZkError::Network(io) if matches!(io.kind(), ErrorKind::ConnectionRefused | ErrorKind::ConnectionReset)
+        ZkError::Network(io)
+            if matches!(
+                io.kind(),
+                ErrorKind::ConnectionRefused
+                    | ErrorKind::ConnectionReset
+                    | ErrorKind::ConnectionAborted
+                    | ErrorKind::TimedOut
+                    | ErrorKind::WouldBlock
+                    | ErrorKind::BrokenPipe
+                    | ErrorKind::UnexpectedEof
+            )
     )
 }
 
@@ -95,8 +106,6 @@ fn fetch_once(cfg: &DeviceCredentials, force_udp: bool) -> Result<DeviceSnapshot
     zk.connect()?;
 
     let result = (|| -> Result<DeviceSnapshot, ZkError> {
-        // Lock out terminal use during the bulk read. Some firmware ignores this.
-        let _ = zk.disable_device();
         let sizes = zk.read_sizes()?;
         let info = collect_info(&mut zk, sizes);
         let users = zk.get_users()?;
@@ -123,10 +132,6 @@ fn fetch_once(cfg: &DeviceCredentials, force_udp: bool) -> Result<DeviceSnapshot
         })
     })();
 
-    // Always try to unlock the keypad again, even when a read failed.
-    if zk.is_connected() && !zk.is_enabled() {
-        let _ = zk.enable_device();
-    }
     if zk.is_connected() {
         let _ = zk.disconnect();
     }
